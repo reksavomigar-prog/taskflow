@@ -1,7 +1,8 @@
 @baseUrl = http://localhost:3000
 @taskId = 11111111-1111-4111-8111-111111111111
+@deleteTaskId = 33333333-3333-4333-8333-333333333333
 
-### Проверка сервера
+### Проверка сервера и PostgreSQL
 GET {{baseUrl}}/api/health
 
 ### Получить все задачи
@@ -9,6 +10,9 @@ GET {{baseUrl}}/api/tasks
 
 ### Фильтр по статусу
 GET {{baseUrl}}/api/tasks?status=Готово
+
+### Фильтр по приоритету
+GET {{baseUrl}}/api/tasks?priority=Высокий
 
 ### Получить одну задачу
 GET {{baseUrl}}/api/tasks/{{taskId}}
@@ -18,7 +22,7 @@ POST {{baseUrl}}/api/tasks
 Content-Type: application/json
 
 {
-  "title": "Подготовить третью практику",
+  "title": "Подключить PostgreSQL",
   "project": "TaskFlow",
   "status": "Нужно сделать",
   "priority": "Высокий",
@@ -32,52 +36,53 @@ Content-Type: application/json
 {
   "title": "",
   "project": "TaskFlow",
-  "status": "В работе",
+  "status": "Нужно сделать",
   "priority": "Средний"
 }
 
-### Ошибка 400: неправильный status
-POST {{baseUrl}}/api/tasks
-Content-Type: application/json
-
-{
-  "title": "Проверить валидацию",
-  "project": "TaskFlow",
-  "status": "Срочно",
-  "priority": "Средний",
-  "description": "Валидация проверяется отдельной функцией"
-}
-
-### Изменить статус задачи
+### Изменить существующую задачу
 PATCH {{baseUrl}}/api/tasks/{{taskId}}
 Content-Type: application/json
 
 {
-  "status": "Готово"
-}
-
-### Изменить название и приоритет
-PATCH {{baseUrl}}/api/tasks/{{taskId}}
-Content-Type: application/json
-
-{
-  "title": "Подготовить макет интерфейса",
+  "status": "Готово",
   "priority": "Средний"
 }
 
-### Изменить описание задачи
-PATCH {{baseUrl}}/api/tasks/{{taskId}}
-Content-Type: application/json
+### Удалить существующую задачу
+DELETE {{baseUrl}}/api/tasks/{{deleteTaskId}}
 
-{
-  "description": "Интерфейс должен полностью соответствовать требованиям"
-}
+### Ошибка 400: неправильный UUID
+GET {{baseUrl}}/api/tasks/abc
 
-### Удалить задачу
-DELETE {{baseUrl}}/api/tasks/{{taskId}}
-
-### Ошибка 404: неизвестная задача
+### Ошибка 404: корректный UUID, но задачи нет
 GET {{baseUrl}}/api/tasks/00000000-0000-4000-8000-000000000000
 
 ### Ошибка 404: неизвестный endpoint
 GET {{baseUrl}}/api/unknown
+### Фильтр по проекту
+GET {{baseUrl}}/api/tasks?project=TaskFlow
+
+### Статистика по задачам
+GET {{baseUrl}}/api/stats
+
+### Создать задачу с описанием
+POST {{baseUrl}}/api/tasks
+Content-Type: application/json
+
+{
+  "title": "Проверить описание и статистику",
+  "project": "TaskFlow",
+  "status": "В работе",
+  "priority": "Высокий",
+  "dueDate": "2026-10-05",
+  "description": "Поле description сохраняется в столбце TEXT"
+}
+
+### Обновить описание существующей задачи
+PATCH {{baseUrl}}/api/tasks/{{taskId}}
+Content-Type: application/json
+
+{
+  "description": "Обновлённое описание главной страницы"
+}
