@@ -37,8 +37,8 @@ export default function Sidebar({ user, onLogout }) {
         </button>
       </div>
       <div className="sidebarNote">
-        <strong>Практика 6</strong>
-        <span>Сессии и персональные задачи</span>
+        <strong>Практика 7</strong>
+        <span>Тесты и production-сборка</span>
       </div>
     </aside>
   );

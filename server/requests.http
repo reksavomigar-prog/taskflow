@@ -28,23 +28,20 @@ GET {{baseUrl}}/api/auth/me
 ### Задачи текущего пользователя
 GET {{baseUrl}}/api/tasks
 
-### Статистика текущего пользователя
-GET {{baseUrl}}/api/stats
-
-### Создать задачу текущего пользователя
+### Неверный статус (проверка валидации 400)
 POST {{baseUrl}}/api/tasks
 Content-Type: application/json
 
 {
-  "title": "Проверить защищённый API",
+  "title": "Проверить финальную версию",
   "project": "TaskFlow",
-  "status": "В работе",
+  "status": "Когда-нибудь",
   "priority": "Высокий",
-  "dueDate": "2026-10-15"
+  "dueDate": "2026-10-01"
 }
+
+### Неизвестный endpoint (404)
+GET {{baseUrl}}/api/unknown
 
 ### Выход
 POST {{baseUrl}}/api/auth/logout
-
-### Проверка 401 после выхода
-GET {{baseUrl}}/api/tasks

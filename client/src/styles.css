@@ -778,6 +778,8 @@ font-size: 13px;
     grid-template-columns: 1fr;
   }
 }
+
+/* Стили Практических работ № 6–7 (флажок и адаптивность 768 / 390 px) */
 .checkboxField {
   display: inline-flex;
   align-items: center;
@@ -791,4 +793,38 @@ font-size: 13px;
   width: 16px;
   height: 16px;
   margin: 0;
+}
+
+@media (max-width: 900px) {
+  .menu {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .content {
+    padding: 22px 16px;
+  }
+  .menu {
+    grid-template-columns: 1fr;
+  }
+  .toolbar,
+  .statsGrid,
+  .formGrid,
+  .profileGrid {
+    grid-template-columns: 1fr;
+  }
+  .topbar,
+  .sectionHeading,
+  .formActions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .primaryButton,
+  .ghostButton {
+    width: 100%;
+  }
 }
