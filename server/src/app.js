@@ -1,15 +1,44 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import session from 'express-session';
+import connectPgSimple from 'connect-pg-simple';
+import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import pool from './db/pool.js';
+import { requireAuth } from './middleware/requireAuth.js';
+
+if (!process.env.SESSION_SECRET) {
+  throw new Error('SESSION_SECRET не задан в .env');
+}
 
 const app = express();
 const PORT = 3000;
+const PgSession = connectPgSimple(session);
 
 app.use(cors({
   origin: 'http://localhost:5173',
+  credentials: true,
 }));
 app.use(express.json());
+app.use(
+  session({
+    store: new PgSession({
+      pool,
+      tableName: 'user_sessions',
+      createTableIfMissing: true,
+    }),
+    secret: process.env.SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: false,
+      maxAge: 1000 * 60 * 60 * 24 * 7,
+    },
+  })
+);
 
 const allowedStatuses = [
   'Нужно сделать',
@@ -81,6 +110,24 @@ function validateTask(data, partial = false) {
   return errors;
 }
 
+async function getUserProfile(userId) {
+  const result = await pool.query(
+    `SELECT
+      u.id,
+      u.name,
+      u.email,
+      u.created_at AS "createdAt",
+      COUNT(t.id)::int AS "taskCount"
+    FROM users u
+    LEFT JOIN tasks t ON t.user_id = u.id
+    WHERE u.id = $1
+    GROUP BY u.id`,
+    [userId]
+  );
+
+  return result.rows[0] || null;
+}
+
 app.get('/api/health', async (req, res, next) => {
   try {
     const result = await pool.query('SELECT NOW() AS db_time');
@@ -94,15 +141,131 @@ app.get('/api/health', async (req, res, next) => {
   }
 });
 
-app.get('/api/stats', async (req, res, next) => {
+app.post('/api/auth/register', async (req, res, next) => {
   try {
-    const result = await pool.query(`
-      SELECT
+    const name = req.body.name?.trim();
+    const email = req.body.email?.trim().toLowerCase();
+    const password = req.body.password;
+
+    if (!name || name.length < 2) {
+      return res.status(400).json({
+        message: 'Имя должно содержать минимум 2 символа',
+      });
+    }
+
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({
+        message: 'Укажите корректный email',
+      });
+    }
+
+    if (!password || password.length < 8) {
+      return res.status(400).json({
+        message: 'Пароль должен содержать минимум 8 символов',
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const userId = randomUUID();
+
+    await pool.query(
+      `INSERT INTO users (id, name, email, password_hash)
+      VALUES ($1, $2, $3, $4)`,
+      [userId, name, email, passwordHash]
+    );
+
+    req.session.userId = userId;
+    const user = await getUserProfile(userId);
+    res.status(201).json(user);
+  } catch (error) {
+    if (error.code === '23505') {
+      return res.status(409).json({
+        message: 'Пользователь с таким email уже существует',
+      });
+    }
+    next(error);
+  }
+});
+
+app.post('/api/auth/login', async (req, res, next) => {
+  try {
+    const email = req.body.email?.trim().toLowerCase();
+    const password = req.body.password;
+
+    if (!email || !password) {
+      return res.status(400).json({
+        message: 'Укажите email и пароль',
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT id, name, email, password_hash
+      FROM users
+      WHERE email = $1`,
+      [email]
+    );
+
+    const user = result.rows[0];
+    if (!user) {
+      return res.status(401).json({
+        message: 'Неверный email или пароль',
+      });
+    }
+
+    const passwordMatches = await bcrypt.compare(
+      password,
+      user.password_hash
+    );
+
+    if (!passwordMatches) {
+      return res.status(401).json({
+        message: 'Неверный email или пароль',
+      });
+    }
+
+    req.session.userId = user.id;
+    const profile = await getUserProfile(user.id);
+    res.json(profile);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/auth/logout', (req, res, next) => {
+  req.session.destroy((error) => {
+    if (error) {
+      return next(error);
+    }
+    res.clearCookie('connect.sid');
+    res.status(204).end();
+  });
+});
+
+app.get('/api/auth/me', requireAuth, async (req, res, next) => {
+  try {
+    const user = await getUserProfile(req.session.userId);
+    if (!user) {
+      return res.status(401).json({
+        message: 'Сессия пользователя недействительна',
+      });
+    }
+    res.json(user);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/api/stats', requireAuth, async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT
         COUNT(*)::int AS total,
         COUNT(*) FILTER (WHERE status = 'В работе')::int AS "inProgress",
         COUNT(*) FILTER (WHERE status = 'Готово')::int AS done
       FROM tasks
-    `);
+      WHERE user_id = $1`,
+      [req.session.userId]
+    );
 
     res.json(result.rows[0]);
   } catch (error) {
@@ -110,7 +273,7 @@ app.get('/api/stats', async (req, res, next) => {
   }
 });
 
-app.get('/api/tasks', async (req, res, next) => {
+app.get('/api/tasks', requireAuth, async (req, res, next) => {
   try {
     const { status, priority, project } = req.query;
 
@@ -126,11 +289,12 @@ app.get('/api/tasks', async (req, res, next) => {
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM tasks
-      WHERE ($1::text IS NULL OR status = $1)
-        AND ($2::text IS NULL OR priority = $2)
-        AND ($3::text IS NULL OR project = $3)
+      WHERE user_id = $1
+        AND ($2::text IS NULL OR status = $2)
+        AND ($3::text IS NULL OR priority = $3)
+        AND ($4::text IS NULL OR project = $4)
       ORDER BY created_at DESC`,
-      [status ?? null, priority ?? null, project ?? null]
+      [req.session.userId, status ?? null, priority ?? null, project ?? null]
     );
 
     res.json(result.rows);
@@ -139,7 +303,7 @@ app.get('/api/tasks', async (req, res, next) => {
   }
 });
 
-app.get('/api/tasks/:id', async (req, res, next) => {
+app.get('/api/tasks/:id', requireAuth, async (req, res, next) => {
   try {
     if (!isUuid(req.params.id)) {
       return res.status(400).json({
@@ -159,8 +323,8 @@ app.get('/api/tasks/:id', async (req, res, next) => {
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM tasks
-      WHERE id = $1`,
-      [req.params.id]
+      WHERE id = $1 AND user_id = $2`,
+      [req.params.id, req.session.userId]
     );
 
     if (result.rowCount === 0) {
@@ -175,7 +339,7 @@ app.get('/api/tasks/:id', async (req, res, next) => {
   }
 });
 
-app.post('/api/tasks', async (req, res, next) => {
+app.post('/api/tasks', requireAuth, async (req, res, next) => {
   try {
     const errors = validateTask(req.body);
 
@@ -194,6 +358,7 @@ app.post('/api/tasks', async (req, res, next) => {
     const result = await pool.query(
       `INSERT INTO tasks (
         id,
+        user_id,
         title,
         project,
         status,
@@ -201,7 +366,7 @@ app.post('/api/tasks', async (req, res, next) => {
         due_date,
         description
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING
         id,
         title,
@@ -214,6 +379,7 @@ app.post('/api/tasks', async (req, res, next) => {
         updated_at AS "updatedAt"`,
       [
         id,
+        req.session.userId,
         req.body.title.trim(),
         req.body.project.trim(),
         status,
@@ -229,7 +395,7 @@ app.post('/api/tasks', async (req, res, next) => {
   }
 });
 
-app.patch('/api/tasks/:id', async (req, res, next) => {
+app.patch('/api/tasks/:id', requireAuth, async (req, res, next) => {
   try {
     if (!isUuid(req.params.id)) {
       return res.status(400).json({
@@ -253,8 +419,8 @@ app.patch('/api/tasks/:id', async (req, res, next) => {
         due_date::text AS "dueDate",
         description
       FROM tasks
-      WHERE id = $1`,
-      [req.params.id]
+      WHERE id = $1 AND user_id = $2`,
+      [req.params.id, req.session.userId]
     );
 
     if (currentResult.rowCount === 0) {
@@ -293,7 +459,7 @@ app.patch('/api/tasks/:id', async (req, res, next) => {
         due_date = $5,
         description = $6,
         updated_at = NOW()
-      WHERE id = $7
+      WHERE id = $7 AND user_id = $8
       RETURNING
         id,
         title,
@@ -312,6 +478,7 @@ app.patch('/api/tasks/:id', async (req, res, next) => {
         dueDate,
         description,
         req.params.id,
+        req.session.userId,
       ]
     );
 
@@ -321,7 +488,7 @@ app.patch('/api/tasks/:id', async (req, res, next) => {
   }
 });
 
-app.delete('/api/tasks/:id', async (req, res, next) => {
+app.delete('/api/tasks/:id', requireAuth, async (req, res, next) => {
   try {
     if (!isUuid(req.params.id)) {
       return res.status(400).json({
@@ -330,8 +497,10 @@ app.delete('/api/tasks/:id', async (req, res, next) => {
     }
 
     const result = await pool.query(
-      'DELETE FROM tasks WHERE id = $1',
-      [req.params.id]
+      `DELETE FROM tasks
+      WHERE id = $1 AND user_id = $2
+      RETURNING id`,
+      [req.params.id, req.session.userId]
     );
 
     if (result.rowCount === 0) {
@@ -340,7 +509,7 @@ app.delete('/api/tasks/:id', async (req, res, next) => {
       });
     }
 
-    res.status(204).send();
+    res.status(204).end();
   } catch (error) {
     next(error);
   }

@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Route, Routes } from 'react-router-dom';
-import Sidebar from './components/Sidebar.jsx';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import AppLayout from './components/AppLayout.jsx';
+import ProtectedRoute from './components/ProtectedRoute.jsx';
+import LoadingState from './components/LoadingState.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import TasksPage from './pages/TasksPage.jsx';
 import TaskDetailsPage from './pages/TaskDetailsPage.jsx';
+import ProfilePage from './pages/ProfilePage.jsx';
+import LoginPage from './pages/LoginPage.jsx';
+import RegisterPage from './pages/RegisterPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
+import { getCurrentUser, logoutUser } from './api/authApi.js';
 import {
   createTask,
   deleteTask,
@@ -13,8 +19,10 @@ import {
 } from './api/tasksApi.js';
 
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('Все');
@@ -23,23 +31,30 @@ export default function App() {
   const [editingTask, setEditingTask] = useState(null);
 
   useEffect(() => {
-    async function loadInitialTasks() {
-      setLoading(true);
-      setError('');
+    async function checkSession() {
       try {
-        const data = await getTasks();
-        setTasks(data);
-      } catch (requestError) {
-        setError(requestError.message);
+        const currentUser = await getCurrentUser();
+        setUser(currentUser);
+      } catch {
+        setUser(null);
       } finally {
-        setLoading(false);
+        setAuthLoading(false);
       }
     }
 
-    loadInitialTasks();
+    checkSession();
   }, []);
 
-  async function reloadTasks() {
+  useEffect(() => {
+    if (!user) {
+      setTasks([]);
+      return;
+    }
+
+    loadTasks();
+  }, [user]);
+
+  async function loadTasks() {
     setLoading(true);
     setError('');
     try {
@@ -49,6 +64,21 @@ export default function App() {
       setError(requestError.message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  function handleAuthenticated(currentUser) {
+    setUser(currentUser);
+    setTasks([]);
+  }
+
+  async function handleLogout() {
+    try {
+      await logoutUser();
+    } finally {
+      setUser(null);
+      setTasks([]);
+      setError('');
     }
   }
 
@@ -83,10 +113,7 @@ export default function App() {
     setError('');
     try {
       if (editingTask) {
-        const updated = await updateTask(
-          editingTask.id,
-          taskData
-        );
+        const updated = await updateTask(editingTask.id, taskData);
         setTasks((currentTasks) =>
           currentTasks.map((task) =>
             task.id === updated.id ? updated : task
@@ -104,9 +131,7 @@ export default function App() {
 
   async function handleDeleteTask(taskId) {
     const confirmed = window.confirm('Удалить эту задачу?');
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
 
     setError('');
     try {
@@ -133,11 +158,42 @@ export default function App() {
     }
   }
 
+  if (authLoading) {
+    return (
+      <main className="authPage">
+        <LoadingState />
+      </main>
+    );
+  }
+
   return (
-    <div className="appShell">
-      <Sidebar />
-      <main className="content">
-        <Routes>
+    <Routes>
+      <Route
+        path="/login"
+        element={
+          user ? (
+            <Navigate to="/" replace />
+          ) : (
+            <LoginPage onAuthenticated={handleAuthenticated} />
+          )
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          user ? (
+            <Navigate to="/" replace />
+          ) : (
+            <RegisterPage onAuthenticated={handleAuthenticated} />
+          )
+        }
+      />
+      <Route element={<ProtectedRoute user={user} />}>
+        <Route
+          element={
+            <AppLayout user={user} onLogout={handleLogout} />
+          }
+        >
           <Route
             path="/"
             element={
@@ -145,7 +201,7 @@ export default function App() {
                 tasks={tasks}
                 loading={loading}
                 error={error}
-                onRetry={reloadTasks}
+                onRetry={loadTasks}
                 onStatusChange={handleStatusChange}
                 onDelete={handleDeleteTask}
               />
@@ -163,8 +219,8 @@ export default function App() {
                 priorityFilter={priorityFilter}
                 isFormOpen={isFormOpen}
                 editingTask={editingTask}
-                onRetry={reloadTasks}
-                onRefresh={reloadTasks}
+                onRetry={loadTasks}
+                onRefresh={loadTasks}
                 onSearchChange={setSearch}
                 onStatusFilterChange={setStatusFilter}
                 onPriorityFilterChange={setPriorityFilter}
@@ -182,13 +238,11 @@ export default function App() {
               />
             }
           />
-          <Route
-            path="/tasks/:id"
-            element={<TaskDetailsPage />}
-          />
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
-      </main>
-    </div>
+          <Route path="/tasks/:id" element={<TaskDetailsPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+        </Route>
+      </Route>
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
   );
 }
